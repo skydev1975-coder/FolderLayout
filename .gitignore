@@ -1,0 +1,4 @@
+# Saved layouts contain your own folder paths and window titles - keep them local
+layouts/*.json
+layouts/*.log
+!layouts/.gitkeep
