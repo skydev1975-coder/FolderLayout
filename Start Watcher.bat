@@ -1,7 +1,7 @@
 @echo off
 title FolderLayout - Start Watcher
 rem Starts the background watcher: no window, no taskbar button - just a small FolderLayout icon near the clock.
-rem Put a shortcut to this file in shell:startup to run it at login.
+rem To run it automatically at sign-in, use "Enable Autostart.bat" (or the tray icon's right-click menu).
 rem Add -NoLearn to only snap to the saved layout instead of remembering where you move windows.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0FolderLayout.ps1" -Action Start %*
 if errorlevel 1 goto problem

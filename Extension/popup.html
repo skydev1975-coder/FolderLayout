@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FolderLayout</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" width="24" height="24" alt="">
+    <h1>FolderLayout</h1>
+    <span id="count" class="muted"></span>
+  </header>
+
+  <section>
+    <label for="name">Layout name</label>
+    <div class="row">
+      <input id="name" list="names" maxlength="40" spellcheck="false" autocomplete="off" placeholder="default">
+      <datalist id="names"></datalist>
+    </div>
+    <div class="row buttons">
+      <button id="save" class="primary">Save layout</button>
+      <button id="restore">Restore</button>
+    </div>
+    <div class="row"><button id="arrange" class="small">Arrange tabs &amp; windows (drag and drop)...</button></div>
+    <div id="status" role="status"></div>
+  </section>
+
+  <section>
+    <h2>Saved layouts</h2>
+    <ul id="list"></ul>
+    <p id="empty" class="muted" hidden>Nothing saved yet - arrange your windows and click Save.</p>
+    <div class="row">
+      <button id="export" class="small">Export</button>
+      <button id="import" class="small">Import</button>
+      <input id="file" type="file" accept="application/json,.json" hidden>
+    </div>
+  </section>
+
+  <section>
+    <h2>Options</h2>
+    <label class="check"><input type="checkbox" id="restoreOnStart"> Restore when the browser starts</label>
+    <div class="row indent" id="startRow">
+      <label for="startLayout" class="muted">using layout</label>
+      <select id="startLayout"></select>
+    </div>
+    <label class="check"><input type="checkbox" id="autoSave"> Auto-save as I work <span class="muted">(layout "Auto")</span></label>
+    <label class="check"><input type="checkbox" id="lazyTabs"> Keep restored background tabs unloaded <span class="muted">(saves memory)</span></label>
+    <label class="check"><input type="checkbox" id="closeExtra"> Close windows that are not in the layout</label>
+  </section>
+
+  <footer class="muted">Shortcuts: Alt+Shift+S save, Alt+Shift+R restore (change them in your browser's extension shortcuts). Right-click the toolbar icon for a quick menu.</footer>
+  <script src="core.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

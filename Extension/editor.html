@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FolderLayout - Arrange</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" width="28" height="28" alt="">
+    <h1>Arrange layout <span id="lname"></span></h1>
+    <div class="spacer"></div>
+    <div class="mode" title="What happens when you drop a card on another card">
+      <label><input type="radio" name="mode" value="swap" checked> Swap</label>
+      <label><input type="radio" name="mode" value="insert"> Insert before</label>
+    </div>
+    <button id="undo" disabled>Undo</button>
+    <button id="revert" disabled>Revert</button>
+    <button id="apply" title="Save, then apply the layout to your open windows">Save &amp; apply</button>
+    <button id="save" class="primary" disabled>Save</button>
+  </header>
+  <p id="hint" class="muted">Drag a <b>tab card</b> onto another card to swap them (or to another window to move it). Drag a <b>window</b> in the screen map onto another to swap their positions. Click the pin to pin or unpin, &times; to remove a tab.</p>
+  <div id="status" role="status"></div>
+
+  <h2>Screen map</h2>
+  <div id="map"></div>
+
+  <h2>Windows and tabs</h2>
+  <div id="cols"></div>
+
+  <script src="core.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>

@@ -9,6 +9,8 @@
   Start   : starts the watcher in the background with NO window and no taskbar button. It lives as a small
             FolderLayout icon near the clock (right-click: save / restore / exit). Stop ends it.
   Preview : shows what Save would record, without writing anything.
+  AutoStartOn / AutoStartOff : start the watcher (tray icon) automatically when you sign in to Windows.
+            The same switch is in the tray icon's right-click menu, next to "Restore layout when it starts".
 
   Usage (needs Windows PowerShell 3.0+, which is built into Windows 8 and later):
     powershell -ExecutionPolicy Bypass -File FolderLayout.ps1 -Action Save
@@ -20,6 +22,8 @@
     powershell -ExecutionPolicy Bypass -File FolderLayout.ps1 -Action List
     powershell -ExecutionPolicy Bypass -File FolderLayout.ps1 -Action Start            (watcher: tray icon, no window)
     powershell -ExecutionPolicy Bypass -File FolderLayout.ps1 -Action Stop             (stop the watcher)
+    powershell -ExecutionPolicy Bypass -File FolderLayout.ps1 -Action AutoStartOn      (run at sign-in)
+    powershell -ExecutionPolicy Bypass -File FolderLayout.ps1 -Action AutoStartOff     (don't run at sign-in)
     powershell -ExecutionPolicy Bypass -File FolderLayout.ps1 -Action Watch            (auto-snap + learn, visible)
     powershell -ExecutionPolicy Bypass -File FolderLayout.ps1 -Action Watch -NoLearn   (auto-snap to saved layout only)
 
@@ -27,7 +31,7 @@
   Exit code: 0 = ok, 2 = finished with warnings, 1 = failed.
 #>
 param(
-    [ValidateSet('Save', 'Restore', 'List', 'Preview', 'Watch', 'Start', 'Stop', 'Tray')]
+    [ValidateSet('Save', 'Restore', 'List', 'Preview', 'Watch', 'Start', 'Stop', 'Tray', 'AutoStartOn', 'AutoStartOff')]
     [string]$Action = 'Save',
     [string]$Name = 'default',
     [switch]$CloseExisting,   # Restore: close Explorer windows that are not part of the saved layout
@@ -241,6 +245,35 @@ $NoLaunchProcs = @('conhost.exe', 'openconsole.exe', 'python.exe', 'pythonw.exe'
 function Write-Warn([string]$msg) {
     $script:WarnCount++
     Write-Host "  ! $msg" -ForegroundColor Yellow
+}
+
+# Small log of what Restore did, so problems can be diagnosed: layouts\folderlayout.log
+function Write-RunLog([string]$msg) {
+    try {
+        New-Item -ItemType Directory -Force -Path $LayoutDir | Out-Null
+        $f = Join-Path $LayoutDir 'folderlayout.log'
+        if ((Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -gt 200KB) { Remove-Item -LiteralPath $f -Force }
+        Add-Content -LiteralPath $f -Value ((Get-Date -Format 's') + '  ' + $msg)
+    } catch { }
+}
+
+# Settings shared by the tray menu and the .bat files: layouts\_settings.json
+$SettingsFile = Join-Path $LayoutDir '_settings.json'
+function Get-Settings {
+    $s = @{ RestoreOnStart = $false }
+    try {
+        if (Test-Path -LiteralPath $SettingsFile) {
+            $o = Get-Content -LiteralPath $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $o.PSObject.Properties['RestoreOnStart']) { $s.RestoreOnStart = [bool]$o.RestoreOnStart }
+        }
+    } catch { }
+    return $s
+}
+function Set-Setting([string]$key, $value) {
+    $s = Get-Settings
+    $s[$key] = $value
+    New-Item -ItemType Directory -Force -Path $LayoutDir | Out-Null
+    ConvertTo-Json -InputObject $s | Set-Content -LiteralPath $SettingsFile -Encoding UTF8
 }
 
 function Get-PathKey([string]$p) {
@@ -530,30 +563,77 @@ function Open-ViaCtrlN([int64]$hwnd, $before) {
     return (Wait-NewWindow $before 4000)
 }
 
+function Test-WindowShows([int64]$hwnd, [string]$path) {
+    $want = Get-PathKey $path
+    foreach ($t in @(Get-TabsOf $hwnd)) {
+        if ((Get-PathKey $t.Path) -eq $want) { return $true }
+    }
+    return $false
+}
+
+function Wait-WindowShows([int64]$hwnd, [string]$path, [int]$ms) {
+    $deadline = (Get-Date).AddMilliseconds($ms)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-WindowShows $hwnd $path) { return $true }
+        Start-Sleep -Milliseconds 150
+    }
+    return (Test-WindowShows $hwnd $path)
+}
+
+# A freshly opened Explorer window must show the folder it was opened for. If Explorer opened its default
+# folder instead (Home / Quick access) or reused another window, send that window to the right folder:
+# first through Explorer's COM interface, then by typing the path into the address bar.
+function Confirm-WindowPath([int64]$hwnd, [string]$path) {
+    if (Wait-WindowShows $hwnd $path 2500) { return $true }
+    Write-RunLog "window $hwnd did not open at '$path' - navigating there"
+    $tabs = @(Get-TabsOf $hwnd)
+    if ($tabs.Count -gt 0) {
+        foreach ($target in @($path, ('shell:' + $path))) {
+            if ($target -eq ('shell:' + $path) -and -not $path.StartsWith('::')) { continue }
+            try { $tabs[$tabs.Count - 1].Obj.Navigate2($target) } catch { Write-RunLog "Navigate2 failed: $($_.Exception.Message)" }
+            if (Wait-WindowShows $hwnd $path 3000) { return $true }
+        }
+    }
+    if (Set-Foreground $hwnd) {
+        Send-Keys '^l'
+        Start-Sleep -Milliseconds 250
+        $typed = $path
+        if ($typed.StartsWith('::')) { $typed = 'shell:' + $typed }
+        Send-Keys ((ConvertTo-SendKeysText $typed) + '{ENTER}')
+        if (Wait-WindowShows $hwnd $path 4000) { return $true }
+    }
+    Write-RunLog "could not get window $hwnd to '$path'"
+    return $false
+}
+
 function New-ExplorerWindow([string]$path) {
     $q = Format-ExplorerArg $path
     $before = Get-CabinetSet
     $existing = Find-ExplorerShowing $path
+    $n = $null
     if ($null -ne $existing) {
         $n = Open-ViaCtrlN $existing $before
-        if ($null -ne $n) { return $n }
     } else {
         Start-Process -FilePath 'explorer.exe' -ArgumentList $q
         $n = Wait-NewWindow $before 4000
-        if ($null -ne $n) { return $n }
     }
-    # second attempt: ask Explorer explicitly for a new window
-    Start-Process -FilePath 'explorer.exe' -ArgumentList ('/n,/e,' + $q)
-    $n = Wait-NewWindow $before 4000
-    if ($null -ne $n) { return $n }
-    if ($null -eq $existing) {
+    if ($null -eq $n) {
+        # second attempt: ask Explorer explicitly for a new window
+        Start-Process -FilePath 'explorer.exe' -ArgumentList ('/n,/e,' + $q)
+        $n = Wait-NewWindow $before 4000
+    }
+    if ($null -eq $n -and $null -eq $existing) {
         $existing = Find-ExplorerShowing $path
-        if ($null -ne $existing) {
-            $n = Open-ViaCtrlN $existing $before
-            if ($null -ne $n) { return $n }
-        }
+        if ($null -ne $existing) { $n = Open-ViaCtrlN $existing $before }
     }
-    return $null
+    if ($null -eq $n) {
+        # last resort: the shell's own "open this folder in a window"
+        try { (Get-ShellApp).Explore($path) } catch { }
+        $n = Wait-NewWindow $before 4000
+    }
+    if ($null -eq $n) { Write-RunLog "no new window appeared for '$path'"; return $null }
+    if (-not (Confirm-WindowPath ([int64]$n) $path)) { Write-Warn "Opened a window but it would not go to: $path" }
+    return $n
 }
 
 function Get-ComId($obj) {
@@ -719,6 +799,7 @@ function Restore-Layout {
     if (-not (Test-Path -LiteralPath $LayoutFile)) { Write-Host "No saved layout named '$Name' ($LayoutFile)." -ForegroundColor Red; $script:WarnCount++; return }
     $saved = @(Read-Layout)
     if ($saved.Count -eq 0) { Write-Host "Layout '$Name' is empty." -ForegroundColor Yellow; return }
+    Write-RunLog "restore '$Name': $($saved.Count) window(s) in layout"
 
     $procs   = Get-ProcTable
     $current = @(Get-TopWindows $procs)
@@ -760,6 +841,7 @@ function Restore-Layout {
 
         foreach ($e in $toCreate) {
             $tabs = @($e.Tabs)
+            Write-RunLog "opening Explorer window: $($tabs -join ' | ')"
             $h = New-ExplorerWindow $tabs[0]
             if ($null -eq $h) { Write-Warn "Couldn't open Explorer window: $($tabs[0])"; continue }
             $claimed[[int64]$h] = $true
@@ -988,6 +1070,11 @@ function Start-Tray {
     Add-Type -AssemblyName System.Drawing
     [System.Windows.Forms.Application]::EnableVisualStyles()
 
+    # only one tray watcher at a time (autostart + a manual start would otherwise give two icons)
+    $created = $false
+    $script:TrayMutex = New-Object System.Threading.Mutex -ArgumentList @($true, 'Local\FolderLayoutTray', [ref]$created)
+    if (-not $created) { Write-RunLog 'tray already running - second copy exits'; return }
+
     # Stop asks the tray to exit through this event, so Windows removes the icon cleanly
     $script:TrayExit = New-Object System.Threading.EventWaitHandle -ArgumentList @($false, [System.Threading.EventResetMode]::ManualReset, 'Local\FolderLayoutTrayExit')
     [void]$script:TrayExit.Reset()
@@ -1004,6 +1091,16 @@ function Start-Tray {
     $miSave = $menu.Items.Add('Save layout now')
     $miRestore = $menu.Items.Add('Restore layout now')
     $miFolder = $menu.Items.Add('Open layouts folder')
+    $sep0 = New-Object System.Windows.Forms.ToolStripSeparator
+    [void]$menu.Items.Add($sep0)
+    $miAuto = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList @('Start with Windows')
+    $miAuto.CheckOnClick = $true
+    $miAuto.Checked = (Test-AutoStart)
+    [void]$menu.Items.Add($miAuto)
+    $miRos = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList @('Restore layout when it starts')
+    $miRos.CheckOnClick = $true
+    $miRos.Checked = [bool](Get-Settings).RestoreOnStart
+    [void]$menu.Items.Add($miRos)
     $sep = New-Object System.Windows.Forms.ToolStripSeparator
     [void]$menu.Items.Add($sep)
     $miExit = $menu.Items.Add('Exit (stop watcher)')
@@ -1014,6 +1111,20 @@ function Start-Tray {
             New-Item -ItemType Directory -Force -Path $LayoutDir | Out-Null
             Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $LayoutDir + '"')
         } catch { }
+    })
+    $miAuto.add_Click({
+        param($sender, $evt)
+        try { Set-AutoStart ([bool]$sender.Checked) } catch {
+            $sender.Checked = -not $sender.Checked
+            Show-TrayBalloon "Couldn't change autostart: $($_.Exception.Message)" ([System.Windows.Forms.ToolTipIcon]::Error)
+        }
+    })
+    $miRos.add_Click({
+        param($sender, $evt)
+        try { Set-Setting 'RestoreOnStart' ([bool]$sender.Checked) } catch {
+            $sender.Checked = -not $sender.Checked
+            Show-TrayBalloon "Couldn't save the setting: $($_.Exception.Message)" ([System.Windows.Forms.ToolTipIcon]::Error)
+        }
     })
     $miExit.add_Click({ [System.Windows.Forms.Application]::Exit() })
     $script:TrayIcon.ContextMenuStrip = $menu
@@ -1028,13 +1139,31 @@ function Start-Tray {
 
     $script:TrayIcon.Visible = $true
     Show-TrayBalloon 'Watcher is running. Right-click this icon for options.' ([System.Windows.Forms.ToolTipIcon]::Info)
+
+    # "Restore layout when it starts": wait for the desktop to settle after sign-in, then restore once
+    # (Explorer folders and already-open windows only - programs are not started)
+    $script:StartupTimer = $null
+    if ([bool](Get-Settings).RestoreOnStart -and (Test-Path -LiteralPath $LayoutFile)) {
+        $script:StartupTimer = New-Object System.Windows.Forms.Timer
+        $script:StartupTimer.Interval = 12000
+        $script:StartupTimer.add_Tick({
+            $script:StartupTimer.Stop()
+            $old = $script:NoLaunch
+            $script:NoLaunch = [System.Management.Automation.SwitchParameter]$true
+            try { Invoke-TrayAction 'Restore' } finally { $script:NoLaunch = $old }
+        })
+        $script:StartupTimer.Start()
+    }
     try {
         [System.Windows.Forms.Application]::Run()
     } finally {
         $script:TrayTimer.Stop()
+        if ($null -ne $script:StartupTimer) { $script:StartupTimer.Stop() }
         $script:TrayIcon.Visible = $false
         $script:TrayIcon.Dispose()
         $script:TrayExit.Close()
+        try { $script:TrayMutex.ReleaseMutex() } catch { }
+        $script:TrayMutex.Close()
     }
 }
 
@@ -1109,6 +1238,41 @@ function Stop-WatcherBackground {
 }
 
 # ---------------------------------------------------------------------------------------------
+#  Autostart: a shortcut in the Startup folder that runs the tray watcher (no window) at sign-in
+# ---------------------------------------------------------------------------------------------
+function Get-StartupLink {
+    return (Join-Path ([Environment]::GetFolderPath('Startup')) 'FolderLayout.lnk')
+}
+
+function Test-AutoStart { return (Test-Path -LiteralPath (Get-StartupLink)) }
+
+function Set-AutoStart([bool]$on) {
+    $lnk = Get-StartupLink
+    if (-not $on) {
+        if (Test-Path -LiteralPath $lnk) { Remove-Item -LiteralPath $lnk -Force }
+        return
+    }
+    $psExe = (Get-Process -Id $PID).Path
+    $conhost = Join-Path $env:windir 'System32\conhost.exe'
+    $a = '-NoProfile -ExecutionPolicy Bypass -Sta -File "' + $PSCommandPath + '" -Action Tray -Name "' + $Name + '"'
+    $sh = New-Object -ComObject WScript.Shell
+    $sc = $sh.CreateShortcut($lnk)
+    if ((Get-WinBuild) -ge 17763 -and (Test-Path -LiteralPath $conhost)) {
+        $sc.TargetPath = $conhost
+        $sc.Arguments = '--headless "' + $psExe + '" ' + $a
+        $sc.WindowStyle = 7
+    } else {
+        $sc.TargetPath = $psExe
+        $sc.Arguments = '-WindowStyle Hidden ' + $a
+        $sc.WindowStyle = 7
+    }
+    $sc.WorkingDirectory = $PSScriptRoot
+    $sc.Description = 'FolderLayout watcher (tray icon)'
+    if (Test-Path -LiteralPath $IconFile) { $sc.IconLocation = $IconFile }
+    $sc.Save()
+}
+
+# ---------------------------------------------------------------------------------------------
 #  Main
 # ---------------------------------------------------------------------------------------------
 try {
@@ -1121,6 +1285,15 @@ try {
         'Start'   { Start-WatcherBackground }
         'Tray'    { Start-Tray }
         'Stop'    { Stop-WatcherBackground }
+        'AutoStartOn' {
+            Set-AutoStart $true
+            Write-Host 'Autostart is ON: the FolderLayout watcher will start by itself when you sign in to Windows.' -ForegroundColor Green
+            Write-Host 'Use "Disable Autostart.bat" (or the tray icon menu) to turn it off.'
+        }
+        'AutoStartOff' {
+            Set-AutoStart $false
+            Write-Host 'Autostart is OFF: the watcher will no longer start when you sign in.' -ForegroundColor Green
+        }
     }
 } catch {
     Write-Host ('ERROR: ' + $_.Exception.Message) -ForegroundColor Red

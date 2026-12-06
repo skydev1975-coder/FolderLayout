@@ -8,6 +8,7 @@ FolderLayout for Linux (X11) - save and restore where all your windows are.
   restore   moves windows that are open back into place and starts programs that are closed
   preview   shows what "save" would record (writes nothing)
   list      shows saved layouts
+  autostart-on / autostart-off   restore your layout automatically each time you log in
 
 Needs: Python 3.6+, `wmctrl` and `xprop` (Debian/Ubuntu: sudo apt install wmctrl x11-utils).
 Works on X11 sessions. On Wayland only XWayland windows are visible - Wayland deliberately doesn't let
@@ -17,6 +18,9 @@ Usage:
   ./FolderLayout.sh save
   ./FolderLayout.sh restore
   ./FolderLayout.sh restore --no-launch
+  ./FolderLayout.sh restore --folders-only      (reopen file-manager folders, but start no other program)
+  ./FolderLayout.sh autostart-on                (restore at login - folders only)
+  ./FolderLayout.sh autostart-off
   ./FolderLayout.sh save --name work
   ./FolderLayout.sh preview
   ./FolderLayout.sh list
@@ -115,7 +119,33 @@ def folder_from_title(title, home=None):
         return home
     if t in XDG_FOLDER_NAMES and os.path.isdir(os.path.join(home, t)):
         return os.path.join(home, t)
-    return None
+    return unique_folder_named(t, home)
+
+
+def unique_folder_named(name, home):
+    """Some file managers (Nemo, Nautilus) only show the folder's NAME in the title. If exactly one folder with
+    that name exists in the home folder or one level below it, that is almost certainly the one."""
+    if not name or "/" in name or name in (".", ".."):
+        return None
+    found = []
+    try:
+        top = [os.path.join(home, d) for d in os.listdir(home) if not d.startswith(".")]
+    except OSError:
+        return None
+    for d in top:
+        if not os.path.isdir(d):
+            continue
+        if os.path.basename(d) == name:
+            found.append(d)
+            continue
+        try:
+            for sub in os.listdir(d):
+                full = os.path.join(d, sub)
+                if sub == name and os.path.isdir(full) and not os.path.islink(full):
+                    found.append(full)
+        except OSError:
+            pass
+    return found[0] if len(found) == 1 else None
 
 
 def same_class(a, b):
@@ -125,9 +155,14 @@ def same_class(a, b):
 def find_match(entry, current, claimed):
     """Open window that best matches a saved entry: same program class, same title if possible."""
     best = None
+    want = entry.get("folder")
     for w in current:
         if w["id"] in claimed or not same_class(w["class"], entry["class"]):
             continue
+        if want and is_file_manager(entry.get("class")):
+            have = w.get("folder") or folder_from_title(w["title"])
+            if have and have != want:
+                continue                  # an open window of that file manager, but showing another folder
         if w["title"] == entry["title"]:
             return w
         if best is None:
@@ -374,9 +409,12 @@ def cmd_save(name, dry_run=False):
         print("  " + describe(e))
         if e.get("folder"):
             print("      folder: " + e["folder"])
+        elif is_file_manager(e["class"]):
+            warn("Can't tell which folder '%s' shows - it will reopen at the default folder. "
+                 "Tip: turn on \"show full path in title bar\" in your file manager (Nemo: Preferences > Behavior)." % e["title"])
 
 
-def cmd_restore(name, no_launch=False):
+def cmd_restore(name, no_launch=False, folders_only=False):
     path = layout_path(name)
     if not os.path.exists(path):
         warn("No saved layout named '%s' (%s)." % (name, path))
@@ -414,7 +452,8 @@ def cmd_restore(name, no_launch=False):
     for key, g in groups.items():
         items = g["items"]
         label = items[0]["class"]
-        if no_launch:
+        is_folder = bool(items[0].get("folder")) and is_file_manager(items[0].get("class"))
+        if (no_launch or folders_only) and not (folders_only and is_folder):
             print("  Not running (skipped): " + label)
             continue
         if not g["argv"]:
@@ -455,6 +494,33 @@ def cmd_restore(name, no_launch=False):
     print("Restored %d of %d window(s) from layout '%s'." % (moved, len(saved), name))
 
 
+def autostart_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "autostart", "FolderLayout.desktop")
+
+
+def cmd_autostart(on, name):
+    """Restore the layout at every login (a .desktop file in ~/.config/autostart - works on Mint, Ubuntu, KDE, XFCE...)."""
+    path = autostart_path()
+    if not on:
+        try:
+            os.remove(path)
+            print("Autostart is OFF: the layout will no longer be restored at login.")
+        except FileNotFoundError:
+            print("Autostart was already off.")
+        return 0
+    launcher = os.path.join(HERE, "FolderLayout.sh")
+    inner = "sleep 12; %s restore --folders-only --name %s" % (shlex.quote(launcher), shlex.quote(name))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=FolderLayout\n"
+                "Comment=Restore the saved window layout at login\n"
+                "Exec=sh -c %s\nTerminal=false\nX-GNOME-Autostart-enabled=true\n" % shlex.quote(inner))
+    print("Autostart is ON: your folders and windows are restored about 12 seconds after you log in.")
+    print("(Only file-manager folders are reopened; other programs are not started. Turn off: ./FolderLayout.sh autostart-off)")
+    return 0
+
+
 def cmd_list():
     files = sorted(glob.glob(os.path.join(LAYOUT_DIR, "*.linux.json")))
     if not files:
@@ -474,9 +540,11 @@ def cmd_list():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Save and restore your window layout (Linux / X11).")
-    ap.add_argument("action", choices=["save", "restore", "preview", "list"])
+    ap.add_argument("action", choices=["save", "restore", "preview", "list", "autostart-on", "autostart-off"])
     ap.add_argument("--name", default="default", help="layout name (default: default)")
     ap.add_argument("--no-launch", action="store_true", help="restore: don't start programs that aren't running")
+    ap.add_argument("--folders-only", action="store_true",
+                    help="restore: reopen file-manager folders but don't start any other program")
     args = ap.parse_args(argv)
     if not re.match(r"^[A-Za-z0-9_\- ]+$", args.name):
         print("Layout name may only contain letters, digits, space, - and _.")
@@ -484,6 +552,8 @@ def main(argv=None):
     if args.action == "list":
         cmd_list()
         return 0
+    if args.action in ("autostart-on", "autostart-off"):
+        return cmd_autostart(args.action == "autostart-on", args.name)
     if not check_environment():
         return 1
     try:
@@ -492,7 +562,7 @@ def main(argv=None):
         elif args.action == "preview":
             cmd_save(args.name, dry_run=True)
         else:
-            cmd_restore(args.name, args.no_launch)
+            cmd_restore(args.name, args.no_launch, args.folders_only)
     except RuntimeError as ex:
         print("ERROR: %s" % ex)
         return 1
