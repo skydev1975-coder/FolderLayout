@@ -76,6 +76,16 @@ It saves position, size, workspace, maximized / fullscreen / always-on-top state
 
 Layouts are saved as JSON in the `layouts` folder next to the scripts (`<name>.json` on Windows, `<name>.linux.json` on Linux). They contain your own folder paths and window titles, so they are git-ignored and not uploaded to GitHub.
 
+## Support
+
+If you find FolderLayout useful, you can support development:
+
+- ☕ [Buy Me a Coffee](https://buymeacoffee.com/skydev1975n)
+- 💳 [Donate by card (Square)](https://square.link/u/V0XEInQx)
+- ₿ Bitcoin: `3KTYCLkBbWiJEiszsNtQheNNH8Gmxtk2LE`
+
+Bug reports and ideas are welcome as a [GitHub issue](https://github.com/skydev1975-coder/FolderLayout/issues).
+
 ## License
 
 Released under the [MIT License](LICENSE).
