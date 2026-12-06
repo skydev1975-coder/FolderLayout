@@ -105,6 +105,10 @@ Bug reports and ideas are welcome as a [GitHub issue](https://github.com/skydev1
 
 Released under the [MIT License](LICENSE).
 
+## Anti Ripple has moved
+
+The Anti Ripple website moved from Wix to GitHub Pages. Its new home is **[antiripple.github.io](https://antiripple.github.io)**, where you'll find every skyDev app, project pages and support links. The old Wix address forwards there.
+
 ---
 
-<sub>Made by **skyDev** · [Anti Ripple](https://headless-xupsneyicnd-antiripple-140a.wix-site-host.com) · [Project page](https://headless-xupsneyicnd-antiripple-140a.wix-site-host.com/apps/folderlayout.html) · [Support skyDev](https://headless-xupsneyicnd-antiripple-140a.wix-site-host.com/support.html)</sub>
+<sub>Made by **skyDev** · [Anti Ripple](https://antiripple.github.io) · [Project page](https://antiripple.github.io/apps/folderlayout.html) · [Support skyDev](https://antiripple.github.io/support.html)</sub>
