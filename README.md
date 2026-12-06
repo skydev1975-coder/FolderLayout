@@ -104,3 +104,7 @@ Bug reports and ideas are welcome as a [GitHub issue](https://github.com/skydev1
 ## License
 
 Released under the [MIT License](LICENSE).
+
+---
+
+<sub>Made by **skyDev** · [Anti Ripple](https://headless-xupsneyicnd-antiripple-140a.wix-site-host.com) · [Project page](https://headless-xupsneyicnd-antiripple-140a.wix-site-host.com/apps/folderlayout.html) · [Support skyDev](https://headless-xupsneyicnd-antiripple-140a.wix-site-host.com/support.html)</sub>
