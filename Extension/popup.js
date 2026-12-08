@@ -130,3 +130,11 @@ $("file").addEventListener("change", async function () {
 });
 
 refresh();
+
+// Support section: copy the Bitcoin address
+document.getElementById('copyBtc')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  try { await navigator.clipboard.writeText(document.getElementById('btcAddr').textContent.trim()); btn.textContent = 'Copied'; }
+  catch { btn.textContent = 'Select it'; }
+  setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+});
