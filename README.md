@@ -9,6 +9,12 @@ It remembers **every open window** - position, size, maximized or minimized, and
 | Windows 8, 8.1, 10, 11 | Double-click `Save Layout.bat` / `Restore Layout.bat` | Windows PowerShell 3.0+ (built in, nothing to install) |
 | Linux (X11) | `./FolderLayout.sh save` / `./FolderLayout.sh restore` | Python 3.6+, `wmctrl`, `xprop` (`sudo apt install wmctrl x11-utils`) |
 
+## Demo
+
+<a href="https://antiripple.github.io/apps/folderlayout.html"><img src="https://antiripple.github.io/assets/video/FolderLayout_demo.jpg" width="240" alt="Watch the 26-second demo"></a>
+
+▶ [Watch the 26-second demo](https://antiripple.github.io/assets/video/FolderLayout_demo.mp4)
+
 ## Windows
 
 ### Quick start (double-click)
