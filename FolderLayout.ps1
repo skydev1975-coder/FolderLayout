@@ -1065,15 +1065,28 @@ function Invoke-TrayAction([string]$what) {
     }
 }
 
+# Any error in the hidden tray process is written to layouts\folderlayout.log (there is no window to show it)
 function Start-Tray {
+    try { Start-TrayCore } catch {
+        Write-RunLog ('TRAY FAILED: ' + $_.Exception.Message + ' at line ' + $_.InvocationInfo.ScriptLineNumber)
+        throw
+    }
+}
+
+function Start-TrayCore {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     [System.Windows.Forms.Application]::EnableVisualStyles()
 
     # only one tray watcher at a time (autostart + a manual start would otherwise give two icons)
-    $created = $false
-    $script:TrayMutex = New-Object System.Threading.Mutex -ArgumentList @($true, 'Local\FolderLayoutTray', [ref]$created)
-    if (-not $created) { Write-RunLog 'tray already running - second copy exits'; return }
+    $script:TrayMutex = $null
+    try {
+        $mx = New-Object System.Threading.Mutex($false, 'Local\FolderLayoutTray')
+        $got = $false
+        try { $got = $mx.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        if (-not $got) { Write-RunLog 'tray already running - second copy exits'; $mx.Close(); return }
+        $script:TrayMutex = $mx
+    } catch { Write-RunLog ('single-instance check skipped: ' + $_.Exception.Message) }
 
     # Stop asks the tray to exit through this event, so Windows removes the icon cleanly
     $script:TrayExit = New-Object System.Threading.EventWaitHandle -ArgumentList @($false, [System.Threading.EventResetMode]::ManualReset, 'Local\FolderLayoutTrayExit')
@@ -1095,11 +1108,11 @@ function Start-Tray {
     [void]$menu.Items.Add($sep0)
     $miAuto = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList @('Start with Windows')
     $miAuto.CheckOnClick = $true
-    $miAuto.Checked = (Test-AutoStart)
+    try { $miAuto.Checked = (Test-AutoStart) } catch { Write-RunLog ('autostart check failed: ' + $_.Exception.Message) }
     [void]$menu.Items.Add($miAuto)
     $miRos = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList @('Restore layout when it starts')
     $miRos.CheckOnClick = $true
-    $miRos.Checked = [bool](Get-Settings).RestoreOnStart
+    try { $miRos.Checked = [bool](Get-Settings).RestoreOnStart } catch { }
     [void]$menu.Items.Add($miRos)
     $sep = New-Object System.Windows.Forms.ToolStripSeparator
     [void]$menu.Items.Add($sep)
@@ -1143,7 +1156,9 @@ function Start-Tray {
     # "Restore layout when it starts": wait for the desktop to settle after sign-in, then restore once
     # (Explorer folders and already-open windows only - programs are not started)
     $script:StartupTimer = $null
-    if ([bool](Get-Settings).RestoreOnStart -and (Test-Path -LiteralPath $LayoutFile)) {
+    $restoreAtStart = $false
+    try { $restoreAtStart = [bool](Get-Settings).RestoreOnStart -and (Test-Path -LiteralPath $LayoutFile) } catch { }
+    if ($restoreAtStart) {
         $script:StartupTimer = New-Object System.Windows.Forms.Timer
         $script:StartupTimer.Interval = 12000
         $script:StartupTimer.add_Tick({
@@ -1162,8 +1177,10 @@ function Start-Tray {
         $script:TrayIcon.Visible = $false
         $script:TrayIcon.Dispose()
         $script:TrayExit.Close()
-        try { $script:TrayMutex.ReleaseMutex() } catch { }
-        $script:TrayMutex.Close()
+        if ($null -ne $script:TrayMutex) {
+            try { $script:TrayMutex.ReleaseMutex() } catch { }
+            $script:TrayMutex.Close()
+        }
     }
 }
 
