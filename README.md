@@ -118,3 +118,5 @@ The Anti Ripple website moved from Wix to GitHub Pages. Its new home is **[antir
 ---
 
 <sub>Made by **skyDev** · [Anti Ripple](https://antiripple.github.io) · [Project page](https://antiripple.github.io/apps/folderlayout.html) · [Support skyDev](https://antiripple.github.io/support.html)</sub>
+
+**[Get more apps on App Hub](https://antiripple.github.io/hub/)**
